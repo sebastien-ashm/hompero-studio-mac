@@ -2,13 +2,13 @@
 // uploads. It keeps the rules that matter: reading another patch drops what was not saved, a new effect is taken only in scene 1.
 import { Reassembler, encodeTransfer, KIND_GET, KIND_SET, u32le, rd32, concat, cString } from '../js/engine/protocol.js';
 import { sections } from '../js/stage.js';
-import { PatchEditor } from '../js/edit.js';
+import { PatchEditor, settled } from '../js/edit.js';
 import { effect } from '../js/library.js';
 
 export class Pedal {
   constructor(demo, pages = {}) {
     this.demo = demo; this.patches = Array.from({ length: 300 }, (_v, i) => demo.patches[i] ?? demo.empty); this.index = 1; this.scene = 0; this.buffer = this.patches[1]; this.dirty = false;
-    this.writes = []; this.saves = []; this.lives = []; this.settings = []; this.uploads = []; this.wrong = []; this.fail = null; this.mute = false; this.heard = new Set(); this.pages = pages; this.ir = ['My IR', ...Array(49).fill('')]; this.nam = ['My NAM', ...Array(29).fill('')];
+    this.writes = []; this.saves = []; this.lives = []; this.settings = []; this.uploads = []; this.wrong = []; this.fail = null; this.spoil = null; this.mute = false; this.heard = new Set(); this.pages = pages; this.ir = ['My IR', ...Array(49).fill('')]; this.nam = ['My NAM', ...Array(29).fill('')];
     this.asm = new Reassembler((t) => { try { this.on(t); } catch (e) { this.wrong.push(e.message); } }, (e) => { this.wrong.push(e.message); });
     this.input = Object.assign(new EventTarget(), { name: 'Ampero II Stage', open: async () => {}, close: async () => {}, state: 'connected' });
     this.output = Object.assign(new EventTarget(), { name: 'Ampero II Stage', open: async () => {}, close: async () => {}, state: 'connected', send: (m) => { if (m.length > 12 && m[3] === 0x4d) this.asm.push(Uint8Array.from(m)); } });
@@ -40,7 +40,7 @@ export class Pedal {
     if (cmd === 0x01000001) {
       const i = rd32(payload, 0); this.writes.push(i);
       if (this.fail === this.writes.length) return; // the pedal stays silent
-      this.patches[i] = payload.slice(4); if (i === this.index) { this.buffer = this.patches[i]; this.#dirty(false); } this.answer(0x06000000, concat(u32le(cmd), u32le(1), u32le(i))); return;
+      this.patches[i] = this.spoil ? this.spoil(payload.slice(4)) : settled(payload.slice(4)); if (i === this.index) { this.buffer = this.patches[i]; this.#dirty(false); } this.answer(0x06000000, concat(u32le(cmd), u32le(1), u32le(i))); return;
     }
     if (cmd === 0x05000000) { const i = rd32(payload, 0); if (i !== this.index) throw new Error('save into another place'); this.saves.push(i); const e = new PatchEditor(this.buffer); e.name(cString(payload, 4, 17)); this.buffer = this.patches[i] = e.raw; this.#dirty(false); return; }
     if (cmd === 0x08000000) { const s = rd32(payload, 4); this.nam[s] = cString(payload, 8, 16); this.uploads.push(['nam', s]); this.answer(0x06000000, concat(u32le(cmd), u32le(1), u32le(s))); return; }

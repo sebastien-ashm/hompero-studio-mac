@@ -110,3 +110,13 @@ export class PatchEditor {
   targetRange(e, t, end, v) { const X = this.profile.ex; this.ex.d.setFloat32((end ? X.MAX : X.MIN) + 4 * (e * 4 + t), v, true); }
   autoOff(e, t, on) { const X = this.profile.ex; if (this.ex.b.length === X.FULL) this.ex.d.setFloat32(X.AUTO + 4 * (e * 4 + t), on ? 1 : 0, true); }
 }
+
+/** As the pedal stores a patch: every scene that follows scene 1 holds scene 1's numbers too, and scene 1 is marked as used. Nothing that
+ * plays changes. Seen on a Stage (V1.7.0, 2027-01-02) after writing a draft, where scenes 2 to 5 still held old numbers. */
+export function settled(raw) {
+  const e = new PatchEditor(raw), { sc, L } = e, copy = (flag, base, size, step) => { for (let n = 1; n < e.profile.scenes; n++) if ((sc.b[flag] >> n) & 1) sc.b.copyWithin(base + n * step, base, base + size); };
+  copy(L.F_VOLUME, L.VOL, 2, 2); copy(L.F_TEMPO, L.TEMPO, 2, 2);
+  for (let s = 0; s < SLOTS; s++) { copy(L.POWER + s, L.ON + s, 1, SLOTS); for (let id = 0; id < PARAMS; id++) copy(L.PARAM + s * PARAMS + id, 4 * (s * PARAMS + id), 4, 4 * SLOTS * PARAMS); }
+  sc.b[L.TOUCHED] = 1;
+  return e.raw;
+}

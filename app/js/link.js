@@ -5,6 +5,7 @@ import { AmperoDevice, requestMidi, listPorts } from './engine/device.js';
 import { KIND_GET, cString, rd32 } from './engine/protocol.js';
 import { PATCHES, sections } from './stage.js';
 import { STAGE, profileOf, completePatch, patchSize } from './profile.js';
+import { settled } from './edit.js';
 import { settingMessage, eqMessage, eqSwitchMessage, eqOutputMessage, isSettingMessage, settingChanges } from './globals.js';
 import { LIVE, SAVE, WRITE, SET, live, LiveEditor } from './live.js';
 
@@ -26,6 +27,17 @@ class ReadOnlyDevice extends AmperoDevice {
 export function samePatch(a, b) {
   const x = sections(a), y = sections(b), own = (t, i) => (t === 1 && i === 0) || (t === 2 && i > 2 && x.get(2)[i - 3] === 255);
   return a.length === b.length && [...x].every(([t, s]) => y.get(t)?.length === s.length && s.every((v, i) => v === y.get(t)[i] || own(t, i)));
+}
+
+/** After a write: does the pedal hold what was sent? Every byte must be the one sent, or the one the pedal makes of it (see settled):
+ * any other value, in any section, is an error. */
+export function tookPatch(sent, held) {
+  if (samePatch(sent, held)) return true;
+  if (sent.length !== held.length) return false;
+  const x = sections(sent).get(5), z = sections(settled(sent)).get(5), c = held.slice(), y = sections(c).get(5);
+  if (y?.length !== x.length) return false;
+  for (let i = 0; i < y.length; i++) if (y[i] === z[i]) y[i] = x[i];
+  return samePatch(sent, c);
 }
 
 /** Keys of LiveEditor messages that belong to the whole patch, not to one scene: effect (m), order, quick knobs, footswitch jobs,
@@ -130,7 +142,10 @@ export class StageLink extends EventTarget {
     try { await this.dev.writePreset(index, raw); } finally { this.dev.writeTo = null; }
     await new Promise((r) => setTimeout(r, 400));
     const now = await this.readPatch(index);
-    if (!samePatch(raw, now)) throw new Error('the pedal holds something else than the backup: compare the patch before you go on');
+    if (!tookPatch(raw, now)) {
+      const a = cString(s.get(1), 4, 17), b = cString(sections(now).get(1), 4, 17); // the pedal said yes to the write, so this is not "no answer"
+      throw new Error(a === b ? `the pedal took "${a}", but some of its settings came back different: compare the patch before you go on` : `the pedal holds "${b}" there, not "${a}": the patch did not arrive`);
+    }
     return now;
   }
   /** Puts a NAM model (NAMB bytes) or an IR (2048 samples) into slot 0.. of the pedal, then reads the list back. */

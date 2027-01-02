@@ -1,11 +1,13 @@
 // node test/make.mjs : making a patch: the guide, a draft in one go, what the check says, the finished file. Invented patches only.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { decodePatch } from '../js/stage.js';
+import { decodePatch, sections } from '../js/stage.js';
 import { setLibrary } from '../js/library.js';
 import { DemoLink } from '../js/demo.js';
-import { PatchEditor } from '../js/edit.js';
-import { AMPERO2, STOMP, completePatch } from '../js/profile.js';
+import { PatchEditor, settled } from '../js/edit.js';
+import { StageLink, samePatch } from '../js/link.js';
+import { Pedal } from './pedal.mjs';
+import { STAGE, AMPERO2, STOMP, completePatch } from '../js/profile.js';
 import { applyChanges } from '../js/agent/edits.js';
 import { TOOLS, INSTRUCTIONS, schemaOf, check } from '../js/agent/tools.js';
 import { GUIDE, TOPICS } from '../js/make/guide.js';
@@ -52,4 +54,15 @@ await ok('what the check says', () => {
   assert.match(texts(empty), /no effects/); for (const p of new DemoLink(lib).patches) assert.ok(Array.isArray(inspect(p)));
 });
 await ok('the finished file is the patch', () => { const { raw } = buildPatch(empty, PLAN), f = forFile(raw); assert.ok(f.length < raw.length); assert.deepEqual(completePatch(f).subarray(18), raw.subarray(18), 'the same after the header, which is empty in the demo'); });
+await ok('a draft goes onto the pedal; a write that went wrong is still found', async () => {
+  const pedal = new Pedal(new DemoLink(lib)), link = await StageLink.connect(() => {}, { input: pedal.input, output: pedal.output }); link.editing = true;
+  const { raw } = buildPatch(empty, plan({ scenes: [{ ...PLAN.scenes[0], tempo: 86 }, { ...PLAN.scenes[1], tempo: 86 }] })), full = settled(raw), L = STAGE.sc; assert.ok(!samePatch(raw, full), 'the draft leaves old numbers in scenes that follow');
+  assert.deepEqual(decodePatch(full), decodePatch(raw), 'the same patch to play'); assert.deepEqual(settled(full), full);
+  const now = await link.restorePatch(7, raw); assert.deepEqual(now, full); const e = new PatchEditor(now); applyChanges(e, [{ op: 'set_param', block: 'A3', param: 'Bass', value: 61 }], [0]); const bass = Object.values(lib.algs[decodePatch(now).blocks[2].code].p).find((x) => x.n === 'Bass').i; assert.deepEqual(decodePatch(e.raw).blocks[2].values.map((v) => v[bass]), [61, 61, 61, 61, 61], 'scenes 2 to 5 still follow');
+  const wrong = async (at, re = /came back different/) => { pedal.spoil = (x) => { const c = settled(x); at(sections(c), c); return c; }; await assert.rejects(link.restorePatch(7, raw), re); };
+  const slot = new PatchEditor(raw).slot(2);
+  await wrong((s) => { s.get(5)[L.VOL] ^= 1; }); await wrong((s) => { s.get(5)[L.VOL + 2] ^= 1; }); await wrong((s) => { s.get(5)[4 * ((3 * 12 + slot) * 25 + bass) + 2] ^= 1; }); // also in a scene that follows: a third value is never fine
+  await wrong((s) => { s.get(5)[L.PARAM + slot * 25 + bass] ^= 2; }); await wrong((s) => { s.get(4)[24 + 4 * slot] ^= 1; }); await wrong((s) => { s.get(5)[L.NAMES] ^= 1; });
+  pedal.spoil = () => start; const start = empty; await assert.rejects(link.restorePatch(7, raw), /did not arrive/); link.close();
+});
 console.log(`make: ${n} checks passed`);

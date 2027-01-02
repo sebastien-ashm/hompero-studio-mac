@@ -1,7 +1,7 @@
 // The agent's tools for making a patch: guide, draft, findings, file. Same rules as agent/desk.js, which calls them: drafts stay in the
 // app. They reach the pedal only through install_patches, which waits for the user's OK.
 import { decodePatch, sections } from '../stage.js';
-import { PatchEditor } from '../edit.js';
+import { PatchEditor, settled } from '../edit.js';
 import { applyChanges, usesScene } from '../agent/edits.js';
 import { describePatch, patchDiff } from '../agent/read.js';
 import { encodePrst } from '../engine/prst.js';
@@ -59,7 +59,7 @@ export const makeTools = {
   async check_patch(d, a) { const x = await pick(d, a); return { patch: x.title, name: x.name, findings: findings(d, x), ...(a.details ? { content: describePatch(x.raw, { lists: d.app.st.lists }) } : {}), note: 'This only looks at how the patch is built: it says nothing about its loudness or its sound' }; },
 
   async save_patch_file(d, a) {
-    const x = await pick(d, a), to = await d.bridge.save('file', `${x.name}.prst`, encodePrst(forFile(x.raw)));
+    const x = await pick(d, a), to = await d.bridge.save('file', `${x.name}.prst`, encodePrst(forFile(settled(x.raw))));
     return { saved: to, name: x.name, note: 'Patch files do not hold NAM models, IRs or Sound Clones.' };
   },
 };
